@@ -173,21 +173,61 @@ async fn the_remote_command_is_separated_from_ssh_s_own_options() -> Result<()> 
 }
 
 #[tokio::test]
-async fn a_working_directory_and_environment_cross_the_connection() -> Result<()> {
+async fn a_working_directory_crosses_the_connection() -> Result<()> {
+    let (host, inner) = host()?;
+
+    host.run(&ExecRequest::new(["make"]).with_cwd("/srv/work"))
+        .await?;
+
+    // SSH does not carry one, so it is applied by the remote shell.
+    assert_eq!(
+        last_argv(&inner).last().map(String::as_str),
+        Some("cd '/srv/work' && 'make'")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_environment_crosses_the_connection_on_stdin_not_on_the_command_line() -> Result<()> {
     let (host, inner) = host()?;
 
     host.run(
-        &ExecRequest::new(["make"])
-            .with_cwd("/srv/work")
-            .with_env("CI", "true"),
+        &ExecRequest::new(["server"])
+            .with_env("TOKEN", "opaque-bearer")
+            .with_stdin("payload"),
     )
     .await?;
 
-    // SSH carries neither, so both are applied by the remote shell.
-    assert_eq!(
-        last_argv(&inner).last().map(String::as_str),
-        Some("cd '/srv/work' && env 'CI=true' 'make'")
+    let argv = last_argv(&inner);
+    assert!(
+        argv.iter().all(|part| !part.contains("opaque-bearer")),
+        "{argv:?}"
     );
+    assert_eq!(
+        inner.last().and_then(|request| request.stdin),
+        Some(b"export 'TOKEN=opaque-bearer'\n\npayload".to_vec())
+    );
+    assert_eq!(
+        inner.last().map(|request| request.env),
+        Some(std::collections::BTreeMap::new())
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_variable_the_far_shell_could_not_export_is_refused_before_connecting() -> Result<()> {
+    let (host, inner) = host()?;
+
+    assert_eq!(
+        host.run(&ExecRequest::new(["server"]).with_env("NOT-A-NAME", "value"))
+            .await
+            .err(),
+        Some(Error::InvalidIdentifier {
+            kind: "environment variable name",
+            value: "NOT-A-NAME".to_owned()
+        })
+    );
+    assert!(inner.last().is_none(), "nothing should have been run");
     Ok(())
 }
 

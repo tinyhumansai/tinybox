@@ -1,0 +1,117 @@
+//! Tests for carrying an environment over the connection on stdin.
+
+use std::io::Write as _;
+use std::process::{Command, Stdio};
+
+use tinybox_core::{Error, ExecRequest};
+
+use super::*;
+
+#[test]
+fn a_command_without_an_environment_is_sent_as_it_was_written() {
+    let request = ExecRequest::new(["make"])
+        .with_cwd("/srv/work")
+        .with_stdin("payload");
+
+    assert_eq!(script(&request), "cd '/srv/work' && 'make'");
+    assert_eq!(stdin(&request), Some(b"payload".to_vec()));
+    assert_eq!(stdin(&ExecRequest::new(["make"])), None);
+}
+
+#[test]
+fn no_value_is_written_into_the_command() {
+    let request = ExecRequest::new(["server"])
+        .with_cwd("/srv/work")
+        .with_env("PORT", "7788")
+        .with_env("TOKEN", "opaque-bearer");
+
+    let command = script(&request);
+
+    assert!(command.starts_with("/bin/sh -c '"), "{command:?}");
+    assert!(command.contains("cd '\\''/srv/work'\\'' &&"), "{command:?}");
+    assert!(command.ends_with("'\\''server'\\'''"), "{command:?}");
+    assert!(!command.contains("opaque-bearer"), "{command:?}");
+    assert!(!command.contains("7788"), "{command:?}");
+}
+
+#[test]
+fn the_environment_is_sent_ahead_of_the_payload() {
+    let request = ExecRequest::new(["server"])
+        .with_env("PORT", "7788")
+        .with_env("TOKEN", "opaque-bearer")
+        .with_stdin([0, 1, 255]);
+
+    let mut expected = b"export 'PORT=7788'\nexport 'TOKEN=opaque-bearer'\n\n".to_vec();
+    expected.extend([0, 1, 255]);
+    assert_eq!(stdin(&request), Some(expected));
+}
+
+#[test]
+fn a_newline_in_a_value_does_not_end_its_line() {
+    let request = ExecRequest::new(["server"]).with_env("KEY", "one\n\ntwo");
+
+    assert_eq!(
+        stdin(&request),
+        Some(b"export 'KEY=one'\"$tinybox_nl\"''\"$tinybox_nl\"'two'\n\n".to_vec())
+    );
+}
+
+#[test]
+fn a_name_the_far_shell_could_not_export_is_refused() {
+    for bad in ["", "1ST", "WITH-DASH", "WITH SPACE", "X;touch /tmp/pwned"] {
+        assert_eq!(
+            check(&ExecRequest::new(["server"]).with_env(bad, "value")).err(),
+            Some(Error::InvalidIdentifier {
+                kind: "environment variable name",
+                value: bad.to_owned(),
+            }),
+            "{bad:?} should be rejected as a variable name"
+        );
+    }
+    assert_eq!(
+        check(&ExecRequest::new(["server"]).with_env("_OK_1", "value")),
+        Ok(())
+    );
+}
+
+/// Run `request` as the far side would; `None` where no shell exists.
+fn run(request: &ExecRequest) -> Option<String> {
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", &script(request)])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .ok()?;
+    if let (Some(mut pipe), Some(sent)) = (child.stdin.take(), stdin(request)) {
+        pipe.write_all(&sent).ok()?;
+    }
+    let output = child.wait_with_output().ok()?;
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+#[test]
+fn a_shell_exports_every_value_and_leaves_the_payload_for_the_command() {
+    let awkward = "it's $(echo no) `echo no`; \\ \"two  spaces\"\n\n third line $tinybox_nl\n";
+    let request = ExecRequest::new(["sh", "-c", "printf '%s|%s|' \"$PLAIN\" \"$AWKWARD\"; cat"])
+        .with_env("PLAIN", "7788")
+        .with_env("AWKWARD", awkward)
+        .with_stdin("payload\nbytes");
+
+    let Some(output) = run(&request) else {
+        return; // No shell on this host.
+    };
+
+    assert_eq!(output, format!("7788|{awkward}|payload\nbytes"));
+}
+
+#[test]
+fn the_reader_leaves_nothing_of_its_own_in_the_command_s_environment() {
+    let request = ExecRequest::new(["env"]).with_env("PORT", "7788");
+
+    let Some(output) = run(&request) else {
+        return; // No shell on this host.
+    };
+
+    assert!(output.contains("PORT=7788"), "{output:?}");
+    assert!(!output.contains("tinybox_"), "{output:?}");
+}

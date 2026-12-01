@@ -5,6 +5,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tinybox_core::{Error, ExecOutput, ExecRequest, Forward, Host, HostExecutionLocation, Result};
 
+mod environment;
 mod forward;
 mod observed;
 mod target;
@@ -62,13 +63,16 @@ impl SshHost {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::EmptyCommand`] when the request names no program.
+    /// Returns [`Error::EmptyCommand`] when the request names no program, and
+    /// [`Error::InvalidIdentifier`] when it sets a variable whose name is not a
+    /// shell name.
     fn command(&self, request: &ExecRequest) -> Result<Vec<String>> {
         if request.argv.is_empty() {
             return Err(Error::EmptyCommand {
                 sandbox: NAME.to_owned(),
             });
         }
+        environment::check(request)?;
 
         let mut argv = vec!["ssh".to_owned()];
         argv.extend(self.target.connection_flags());
@@ -76,11 +80,7 @@ impl SshHost {
         // `--` separates ssh's own options from the remote command, so a
         // command starting with a dash cannot be read as an ssh flag.
         argv.push("--".to_owned());
-        argv.push(tinybox_core::shell::script(
-            &request.argv,
-            request.cwd.as_deref(),
-            &request.env,
-        ));
+        argv.push(environment::script(request));
         Ok(argv)
     }
 
@@ -195,8 +195,10 @@ impl Host for SshHost {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::EmptyCommand`] when the request names no program, and
-    /// whatever the inner host returns when `ssh` itself cannot be started.
+    /// Returns [`Error::EmptyCommand`] when the request names no program,
+    /// [`Error::InvalidIdentifier`] when it sets a variable whose name is not a
+    /// shell name, and whatever the inner host returns when `ssh` itself
+    /// cannot be started.
     ///
     /// A command that runs remotely and exits non-zero is **not** an error: its
     /// status is reported in [`ExecOutput::exit_code`], because a failing
@@ -214,9 +216,7 @@ impl Host for SshHost {
         let mut forwarded = ExecRequest::new(self.command(request)?);
         // The payload belongs to the remote command, so it is passed straight
         // through to `ssh`, which forwards its own stdin to the far side.
-        if let Some(stdin) = &request.stdin {
-            forwarded = forwarded.with_stdin(stdin.clone());
-        }
+        forwarded.stdin = environment::stdin(request);
         self.inner.run(&forwarded).await
     }
 
@@ -232,6 +232,7 @@ impl Host for SshHost {
                 sandbox: NAME.to_owned(),
             });
         }
+        environment::check(request)?;
         let host = self.clone();
         let request = request.clone();
         tokio::spawn(async move { host.run_observed_owned(&request, observer).await })
