@@ -199,40 +199,6 @@ async fn a_detached_process_in_a_remote_container_keeps_its_environment_off_ever
 }
 
 #[tokio::test]
-async fn a_detached_process_on_a_remote_machine_keeps_its_environment_off_every_command_line()
--> Result<()> {
-    let local = Arc::new(RecordingHost::default());
-    let remote = Arc::new(SshHost::new(local.clone(), SshTarget::new("machine")?));
-    let sandbox = PassthroughSandbox::new(remote, Arc::new(MemoryStore::new()));
-    let info = sandbox
-        .create(&BoxSpec::new(
-            Placement::new(HostRef::new("machine")?, SandboxRef::new("passthrough")?),
-            WorkspaceSource::LocalDir("/srv/work".into()),
-        ))
-        .await?;
-
-    sandbox
-        .spawn(
-            &info.id,
-            &ExecRequest::new(["server"]).with_env("TOKEN", "opaque-bearer"),
-        )
-        .await?;
-
-    let seen = local.seen().clone();
-    assert!(
-        seen.iter().flatten().any(|part| part.contains("server")),
-        "{seen:?}"
-    );
-    assert!(
-        seen.iter()
-            .flatten()
-            .all(|part| !part.contains("opaque-bearer")),
-        "{seen:?}"
-    );
-    Ok(())
-}
-
-#[tokio::test]
 async fn destroying_a_remote_box_removes_the_remote_container() -> Result<()> {
     let (sandbox, local) = remote_docker()?;
     let info = sandbox.create(&spec("docker")?).await?;

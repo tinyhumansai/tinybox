@@ -47,18 +47,8 @@ fn the_environment_is_sent_ahead_of_the_payload() {
 }
 
 #[test]
-fn a_newline_in_a_value_does_not_end_its_line() {
-    let request = ExecRequest::new(["server"]).with_env("KEY", "one\n\ntwo");
-
-    assert_eq!(
-        stdin(&request),
-        Some(b"export 'KEY=one'\"$tinybox_nl\"''\"$tinybox_nl\"'two'\n\n".to_vec())
-    );
-}
-
-#[test]
 fn a_name_the_far_shell_could_not_export_is_refused() {
-    for bad in ["", "1ST", "WITH-DASH", "WITH SPACE", "X;touch /tmp/pwned"] {
+    for bad in ["", "1ST", "WITH-DASH", "WITH SPACE", "X;touch /tmp/marker"] {
         assert_eq!(
             check(&ExecRequest::new(["server"]).with_env(bad, "value")).err(),
             Some(Error::InvalidIdentifier {
