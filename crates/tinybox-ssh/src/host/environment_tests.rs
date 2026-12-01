@@ -48,7 +48,16 @@ fn the_environment_is_sent_ahead_of_the_payload() {
 
 #[test]
 fn a_name_the_far_shell_could_not_export_is_refused() {
-    for bad in ["", "1ST", "WITH-DASH", "WITH SPACE", "X;touch /tmp/marker"] {
+    for bad in [
+        "",
+        "1ST",
+        "WITH-DASH",
+        "WITH SPACE",
+        "X;touch /tmp/marker",
+        "tinybox_line",
+        "tinybox_nl",
+        "tinybox_other",
+    ] {
         assert_eq!(
             check(&ExecRequest::new(["server"]).with_env(bad, "value")).err(),
             Some(Error::InvalidIdentifier {
@@ -62,6 +71,13 @@ fn a_name_the_far_shell_could_not_export_is_refused() {
         check(&ExecRequest::new(["server"]).with_env("_OK_1", "value")),
         Ok(())
     );
+    for fine in ["TINYBOX_LINE", "tinybox", "my_tinybox_line"] {
+        assert_eq!(
+            check(&ExecRequest::new(["server"]).with_env(fine, "value")),
+            Ok(()),
+            "{fine:?}"
+        );
+    }
 }
 
 /// Run `request` as the far side would; `None` where no shell exists.
@@ -103,5 +119,8 @@ fn the_reader_leaves_nothing_of_its_own_in_the_command_s_environment() {
     };
 
     assert!(output.contains("PORT=7788"), "{output:?}");
-    assert!(!output.contains("tinybox_"), "{output:?}");
+    assert!(
+        !output.lines().any(|line| line.starts_with("tinybox_")),
+        "{output:?}"
+    );
 }

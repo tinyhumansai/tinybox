@@ -10,6 +10,7 @@ use tinybox_core::shell::quote;
 use tinybox_core::{Error, ExecRequest, Result};
 
 const SHELL: &str = "/bin/sh";
+const RESERVED_PREFIX: &str = "tinybox_";
 
 /// Exports one quoted `export` statement per line until an empty line.
 ///
@@ -28,9 +29,10 @@ const RECEIVE: &str = "tinybox_nl=$(printf '\\n.'); tinybox_nl=${tinybox_nl%.}; 
 /// # Errors
 ///
 /// Returns [`Error::InvalidIdentifier`] when a variable's name is not a shell
-/// name.
+/// name or starts with `tinybox_`, the prefix of the reader's own variables.
 pub(super) fn check(request: &ExecRequest) -> Result<()> {
-    if let Some(key) = request.env.keys().find(|key| !is_shell_name(key)) {
+    let refused = |key: &&String| !is_shell_name(key) || key.starts_with(RESERVED_PREFIX);
+    if let Some(key) = request.env.keys().find(refused) {
         return Err(Error::InvalidIdentifier {
             kind: "environment variable name",
             value: key.clone(),
