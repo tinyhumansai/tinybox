@@ -27,7 +27,7 @@ members = [
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.2.6"
+version = "0.2.7"
 edition = "2024"
 rust-version = "1.89"
 license = "GPL-3.0-only"
@@ -65,17 +65,17 @@ base64 = "0.23"
 # avoids a system OpenSSL dependency. See tinybox-agent37's ADR-0008 note.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 # Internal path dependencies between workspace members.
-tinybox-agent37 = { path = "crates/tinybox-agent37", version = "0.2.6" }
-tinybox-bus = { path = "crates/tinybox-bus", version = "0.2.6" }
-tinybox-core = { path = "crates/tinybox-core", version = "0.2.6" }
-tinybox-host = { path = "crates/tinybox-host", version = "0.2.6" }
-tinybox-jail = { path = "crates/tinybox-jail", version = "0.2.6" }
-tinybox-linux = { path = "crates/tinybox-linux", version = "0.2.6" }
-tinybox-microvm = { path = "crates/tinybox-microvm", version = "0.2.6" }
-tinybox-docker = { path = "crates/tinybox-docker", version = "0.2.6" }
-tinybox-openshell = { path = "crates/tinybox-openshell", version = "0.2.6" }
-tinybox-ssh = { path = "crates/tinybox-ssh", version = "0.2.6" }
-tinybox-sync = { path = "crates/tinybox-sync", version = "0.2.6" }
+tinybox-agent37 = { path = "crates/tinybox-agent37", version = "0.2.7" }
+tinybox-bus = { path = "crates/tinybox-bus", version = "0.2.7" }
+tinybox-core = { path = "crates/tinybox-core", version = "0.2.7" }
+tinybox-host = { path = "crates/tinybox-host", version = "0.2.7" }
+tinybox-jail = { path = "crates/tinybox-jail", version = "0.2.7" }
+tinybox-linux = { path = "crates/tinybox-linux", version = "0.2.7" }
+tinybox-microvm = { path = "crates/tinybox-microvm", version = "0.2.7" }
+tinybox-docker = { path = "crates/tinybox-docker", version = "0.2.7" }
+tinybox-openshell = { path = "crates/tinybox-openshell", version = "0.2.7" }
+tinybox-ssh = { path = "crates/tinybox-ssh", version = "0.2.7" }
+tinybox-sync = { path = "crates/tinybox-sync", version = "0.2.7" }
 # Pin the storage contract crates to the canonical TSD v2.1.3 release commit,
 # which bundles SQLite 3.54 (RUSTSEC-2026-0459) and carries the zstd advisory
 # fix.
@@ -85,7 +85,7 @@ tinystoragedrivers-busproxy = { version = "2.1.3", git = "https://github.com/tin
 tinystoragedrivers = { version = "2.1.3", git = "https://github.com/tinyhumansai/tinystoragedrivers", rev = "f5a33025b9feaa36fea522cce764fe8c796e5139", default-features = false }
 tinystoragedrivers-testkit = { version = "2.1.3", git = "https://github.com/tinyhumansai/tinystoragedrivers", rev = "f5a33025b9feaa36fea522cce764fe8c796e5139" }
 tinystoragedrivers-document = { version = "2.1.3", git = "https://github.com/tinyhumansai/tinystoragedrivers", rev = "f5a33025b9feaa36fea522cce764fe8c796e5139" }
-tinybox-drivers = { path = "crates/tinybox-drivers", version = "0.2.6" }
+tinybox-drivers = { path = "crates/tinybox-drivers", version = "0.2.7" }
 
 # Lints apply to every crate in the workspace via `[lints] workspace = true`.
 # CI runs clippy with `-D warnings`, so anything set to "warn" here fails CI.
