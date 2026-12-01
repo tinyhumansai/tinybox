@@ -68,8 +68,7 @@ where
 /// Build a full command, including its working directory.
 ///
 /// `cd` runs first and is chained with `&&`, so a missing directory fails the
-/// command rather than silently running it somewhere else. An environment is
-/// never written into the returned text: callers carry it alongside.
+/// command rather than silently running it somewhere else.
 #[must_use]
 pub fn script(argv: &[String], cwd: Option<&std::path::Path>) -> String {
     let mut parts = Vec::new();

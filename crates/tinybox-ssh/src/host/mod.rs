@@ -214,8 +214,6 @@ impl Host for SshHost {
     /// stderr rather than inferred from the code alone.
     async fn run(&self, request: &ExecRequest) -> Result<ExecOutput> {
         let mut forwarded = ExecRequest::new(self.command(request)?);
-        // The payload belongs to the remote command, so it is passed straight
-        // through to `ssh`, which forwards its own stdin to the far side.
         forwarded.stdin = environment::stdin(request);
         self.inner.run(&forwarded).await
     }

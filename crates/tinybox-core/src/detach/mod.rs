@@ -93,9 +93,6 @@ pub fn pid_file(process: &ProcessId) -> String {
 /// Output is discarded: nothing is reading it, and a full pipe would eventually
 /// block the very process this is trying to leave running.
 ///
-/// The request's environment is set on the wrapper, which the backgrounded
-/// command inherits, so no value is written into the command line.
-///
 /// # Errors
 ///
 /// Returns [`Error::EmptyCommand`] when the request names no program. The
