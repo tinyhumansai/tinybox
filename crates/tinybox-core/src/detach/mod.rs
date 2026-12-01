@@ -42,7 +42,6 @@
 //! # Ok::<(), tinybox_core::Error>(())
 //! ```
 
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::{Error, Result};
@@ -109,7 +108,7 @@ pub fn start(process: &ProcessId, request: &ExecRequest) -> Result<ExecRequest> 
         });
     }
 
-    let inner = shell::script(&request.argv, request.cwd.as_deref(), &BTreeMap::new());
+    let inner = shell::script(&request.argv, request.cwd.as_deref());
     let pid_file = shell::quote(&pid_file(process));
     // `$!` is the pid of the most recent background command, so it is captured
     // before anything else can overwrite it.

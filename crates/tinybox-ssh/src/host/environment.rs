@@ -6,8 +6,6 @@
 //! caller's payload and [`script`] puts a reader for them in front of the
 //! remote command.
 
-use std::collections::BTreeMap;
-
 use tinybox_core::shell::quote;
 use tinybox_core::{Error, ExecRequest, Result};
 
@@ -44,8 +42,7 @@ pub(super) fn check(request: &ExecRequest) -> Result<()> {
 /// The remote command for `request`, with the environment reader in front of
 /// it when the request has an environment. No environment value appears in it.
 pub(super) fn script(request: &ExecRequest) -> String {
-    let command =
-        tinybox_core::shell::script(&request.argv, request.cwd.as_deref(), &BTreeMap::new());
+    let command = tinybox_core::shell::script(&request.argv, request.cwd.as_deref());
     if request.env.is_empty() {
         return command;
     }
