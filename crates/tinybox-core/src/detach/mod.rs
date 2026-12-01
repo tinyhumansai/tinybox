@@ -42,6 +42,7 @@
 //! # Ok::<(), tinybox_core::Error>(())
 //! ```
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::{Error, Result};
@@ -93,6 +94,9 @@ pub fn pid_file(process: &ProcessId) -> String {
 /// Output is discarded: nothing is reading it, and a full pipe would eventually
 /// block the very process this is trying to leave running.
 ///
+/// The request's environment is set on the wrapper, which the backgrounded
+/// command inherits, so no value is written into the command line.
+///
 /// # Errors
 ///
 /// Returns [`Error::EmptyCommand`] when the request names no program. The
@@ -105,13 +109,14 @@ pub fn start(process: &ProcessId, request: &ExecRequest) -> Result<ExecRequest> 
         });
     }
 
-    let inner = shell::script(&request.argv, request.cwd.as_deref(), &request.env);
+    let inner = shell::script(&request.argv, request.cwd.as_deref(), &BTreeMap::new());
     let pid_file = shell::quote(&pid_file(process));
     // `$!` is the pid of the most recent background command, so it is captured
     // before anything else can overwrite it.
     let line = format!("{{ {inner} ; }} </dev/null >/dev/null 2>&1 & echo $! > {pid_file}");
 
     let mut started = ExecRequest::new([SHELL, "-c", &line]);
+    started.env.clone_from(&request.env);
     // stdin belongs to the backgrounded command, which is already given
     // /dev/null above; passing the caller's payload here would feed the
     // wrapper instead.

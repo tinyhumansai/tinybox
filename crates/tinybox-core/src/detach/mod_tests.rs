@@ -91,7 +91,25 @@ fn the_working_directory_and_environment_reach_the_backgrounded_command() -> Res
     let started = start(&process()?, &request)?;
 
     assert!(started.argv[2].contains("cd '/srv/work' &&"));
-    assert!(started.argv[2].contains("env 'PORT=7788'"));
+    assert_eq!(started.env, request.env);
+    Ok(())
+}
+
+#[test]
+fn an_environment_value_is_never_written_into_the_command_line() -> Result<()> {
+    let mut request = ExecRequest::new(["server"]);
+    request.env = BTreeMap::from([("TOKEN".to_owned(), "opaque-bearer".to_owned())]);
+
+    let started = start(&process()?, &request)?;
+
+    assert!(
+        started
+            .argv
+            .iter()
+            .all(|argument| !argument.contains("opaque-bearer")),
+        "{:?}",
+        started.argv
+    );
     Ok(())
 }
 
@@ -162,6 +180,7 @@ fn a_sub_second_grace_still_waits_a_whole_second() -> Result<()> {
 fn run(request: &ExecRequest) -> Option<String> {
     let output = std::process::Command::new(&request.argv[0])
         .args(&request.argv[1..])
+        .envs(&request.env)
         .output()
         .ok()?;
     Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
@@ -204,6 +223,39 @@ fn a_started_process_is_reported_running_and_then_stops() -> Result<()> {
     std::fs::remove_dir_all(&tmp).map_err(|error| Error::io("remove pid-file fixture", &error))?;
     assert_eq!(running.as_deref(), Some(RUNNING));
     assert_eq!(stopped.as_deref(), Some("gone"));
+    Ok(())
+}
+
+#[test]
+fn a_started_process_inherits_the_environment_given_to_the_wrapper() -> Result<()> {
+    let id = mint();
+    let tmp = std::env::temp_dir().join(format!("tinybox-detach-{id}"));
+    std::fs::create_dir(&tmp).map_err(|error| Error::io("create pid-file fixture", &error))?;
+    let seen = tmp.join("seen");
+    let report = format!(
+        "printf %s \"$PORT\" > {}",
+        crate::shell::quote(&seen.display().to_string())
+    );
+    let mut request = ExecRequest::new(["sh", "-c", &report]);
+    request.env = BTreeMap::from([("PORT".to_owned(), "7788".to_owned())]);
+    let started = start(&id, &request)?;
+
+    if run_with_tmp(&started, &id, &tmp).is_none() {
+        std::fs::remove_dir_all(&tmp)
+            .map_err(|error| Error::io("remove pid-file fixture", &error))?;
+        return Ok(()); // No shell on this host.
+    }
+
+    let mut port = String::new();
+    for _ in 0..500 {
+        port = std::fs::read_to_string(&seen).unwrap_or_default();
+        if !port.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::fs::remove_dir_all(&tmp).map_err(|error| Error::io("remove pid-file fixture", &error))?;
+    assert_eq!(port, "7788");
     Ok(())
 }
 
