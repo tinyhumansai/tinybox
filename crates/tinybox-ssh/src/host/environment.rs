@@ -10,29 +10,32 @@ use tinybox_core::shell::quote;
 use tinybox_core::{Error, ExecRequest, Result};
 
 const SHELL: &str = "/bin/sh";
-const RESERVED_PREFIX: &str = "tinybox_";
 
-/// Exports one quoted `export` statement per line until an empty line.
+/// Reads `export` statements, one per line, until an empty line, then runs
+/// them with the newline and the statement as positional parameters, so no
+/// requested variable name can collide with the reader's state.
 ///
 /// `read` consumes exactly one line, so the caller's payload is left for the
 /// command. A truncated block exits rather than running the command with part
-/// of its environment. `tinybox_nl` holds a newline; see [`export`].
-const RECEIVE: &str = "tinybox_nl=$(printf '\\n.'); tinybox_nl=${tinybox_nl%.}; \
-     while :; do \
-     IFS= read -r tinybox_line || exit 125; \
+/// of its environment.
+const RECEIVE: &str = "tinybox_apply() { eval \"$1\"; }; \
+     tinybox_nl=$(printf '\\n.'); tinybox_nl=${tinybox_nl%.}; \
+     set --; \
+     while IFS= read -r tinybox_line || exit 125; do \
      [ -n \"$tinybox_line\" ] || break; \
-     eval \"$tinybox_line\" || exit 125; \
-     done; ";
+     set -- \"$@\" \"$tinybox_nl\" \"$tinybox_line\"; \
+     done; \
+     while [ $# -gt 0 ]; do tinybox_apply \"$2\" \"$1\" || exit 125; shift 2; done; \
+     unset -f tinybox_apply; ";
 
 /// Refuse an environment the far shell could not export.
 ///
 /// # Errors
 ///
 /// Returns [`Error::InvalidIdentifier`] when a variable's name is not a shell
-/// name or starts with `tinybox_`, the prefix of the reader's own variables.
+/// name.
 pub(super) fn check(request: &ExecRequest) -> Result<()> {
-    let refused = |key: &&String| !is_shell_name(key) || key.starts_with(RESERVED_PREFIX);
-    if let Some(key) = request.env.keys().find(refused) {
+    if let Some(key) = request.env.keys().find(|key| !is_shell_name(key)) {
         return Err(Error::InvalidIdentifier {
             kind: "environment variable name",
             value: key.clone(),
@@ -72,9 +75,9 @@ pub(super) fn stdin(request: &ExecRequest) -> Option<Vec<u8>> {
 }
 
 /// One `export` statement on a single line, with each newline in the value
-/// written as a reference to the reader's `tinybox_nl`.
+/// written as a reference to the newline the reader passes as `$2`.
 fn export(key: &str, value: &str) -> String {
-    let assignment = quote(&format!("{key}={value}")).replace('\n', "'\"$tinybox_nl\"'");
+    let assignment = quote(&format!("{key}={value}")).replace('\n', "'\"$2\"'");
     format!("export {assignment}")
 }
 

@@ -48,16 +48,7 @@ fn the_environment_is_sent_ahead_of_the_payload() {
 
 #[test]
 fn a_name_the_far_shell_could_not_export_is_refused() {
-    for bad in [
-        "",
-        "1ST",
-        "WITH-DASH",
-        "WITH SPACE",
-        "X;touch /tmp/marker",
-        "tinybox_line",
-        "tinybox_nl",
-        "tinybox_other",
-    ] {
+    for bad in ["", "1ST", "WITH-DASH", "WITH SPACE", "X;touch /tmp/marker"] {
         assert_eq!(
             check(&ExecRequest::new(["server"]).with_env(bad, "value")).err(),
             Some(Error::InvalidIdentifier {
@@ -71,7 +62,14 @@ fn a_name_the_far_shell_could_not_export_is_refused() {
         check(&ExecRequest::new(["server"]).with_env("_OK_1", "value")),
         Ok(())
     );
-    for fine in ["TINYBOX_LINE", "tinybox", "my_tinybox_line"] {
+    for fine in [
+        "TINYBOX_LINE",
+        "tinybox",
+        "my_tinybox_line",
+        "tinybox_line",
+        "tinybox_nl",
+        "tinybox_apply",
+    ] {
         assert_eq!(
             check(&ExecRequest::new(["server"]).with_env(fine, "value")),
             Ok(()),
@@ -97,7 +95,7 @@ fn run(request: &ExecRequest) -> Option<String> {
 
 #[test]
 fn a_shell_exports_every_value_and_leaves_the_payload_for_the_command() {
-    let awkward = "it's $(echo no) `echo no`; \\ \"two  spaces\"\n\n third line $tinybox_nl\n";
+    let awkward = "it's $(echo no) `echo no`; \\ \"two  spaces\"\n\n third line $tinybox_nl $2\n";
     let request = ExecRequest::new(["sh", "-c", "printf '%s|%s|' \"$PLAIN\" \"$AWKWARD\"; cat"])
         .with_env("PLAIN", "7788")
         .with_env("AWKWARD", awkward)
@@ -123,4 +121,22 @@ fn the_reader_leaves_nothing_of_its_own_in_the_command_s_environment() {
         !output.lines().any(|line| line.starts_with("tinybox_")),
         "{output:?}"
     );
+}
+
+#[test]
+fn names_the_reader_once_used_keep_their_requested_values() {
+    let request = ExecRequest::new([
+        "sh",
+        "-c",
+        "printf '%s|%s|%s|' \"$tinybox_line\" \"$tinybox_nl\" \"$MULTI\"",
+    ])
+    .with_env("tinybox_line", "keep")
+    .with_env("tinybox_nl", "X")
+    .with_env("MULTI", "a\nb");
+
+    let Some(output) = run(&request) else {
+        return; // No shell on this host.
+    };
+
+    assert_eq!(output, "keep|X|a\nb|");
 }
