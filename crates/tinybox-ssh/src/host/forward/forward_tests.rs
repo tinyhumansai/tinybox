@@ -18,8 +18,8 @@ use tinybox_core::{Capability, Error, ExecOutput, ExecRequest, ForwardGuard as _
 
 use super::super::{SshHost, SshTarget};
 use super::{
-    Carrier, LISTEN_TIMEOUT, Relay, SocketDirectory, SshTunnel, exit_diagnostic, tunnel_command,
-    wait_until_listening,
+    Carrier, LISTEN_TIMEOUT, Relay, SocketDirectory, SshTunnel, exit_diagnostic, holds_socket,
+    tunnel_command, wait_until_listening,
 };
 
 /// A host that is not `local`, so an [`SshHost`] wrapping it is a chain.
@@ -290,4 +290,17 @@ async fn an_unreachable_destination_settles_quickly_instead_of_hanging() -> Resu
         );
     }
     Ok(())
+}
+
+#[test]
+fn a_socket_base_that_ssh_could_not_bind_is_refused() {
+    let name = format!("tbx-{}", "0".repeat(32));
+    assert!(holds_socket(Path::new("/tmp"), &name));
+    assert!(holds_socket(Path::new("/var/folders/ab/cdef/T"), &name));
+    assert!(!holds_socket(Path::new("/tmp/a:b"), &name));
+    assert!(!holds_socket(Path::new("/tmp/50%d"), &name));
+    assert!(!holds_socket(
+        Path::new(&format!("/tmp/{}", "d".repeat(80))),
+        &name
+    ));
 }

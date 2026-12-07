@@ -35,6 +35,11 @@ const LISTEN_TIMEOUT: Duration = Duration::from_secs(10);
 #[cfg(unix)]
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
+/// The longest socket path accepted on every supported Unix, with room for the
+/// terminating byte (macOS allows 104 in all).
+#[cfg(unix)]
+const MAX_SOCKET_PATH: usize = 100;
+
 /// The name of the tunnel's socket inside its directory.
 #[cfg(unix)]
 const SOCKET_NAME: &str = "s";
@@ -78,7 +83,9 @@ impl SocketDirectory {
     fn create() -> Result<Self> {
         use std::os::unix::fs::DirBuilderExt as _;
 
-        let path = std::env::temp_dir().join(format!("tbx-{}", uuid::Uuid::new_v4().simple()));
+        let name = format!("tbx-{}", uuid::Uuid::new_v4().simple());
+        let base = socket_base(&name)?;
+        let path = base.join(name);
         std::fs::DirBuilder::new()
             .mode(0o700)
             .create(&path)
@@ -89,6 +96,38 @@ impl SocketDirectory {
     fn socket(&self) -> PathBuf {
         self.0.join(SOCKET_NAME)
     }
+}
+
+/// The directory to create the socket directory in: the system's temporary
+/// one, or `/tmp` when that cannot hold a socket `ssh -L` can bind.
+#[cfg(unix)]
+fn socket_base(name: &str) -> Result<PathBuf> {
+    let temporary = std::env::temp_dir();
+    let fallback = PathBuf::from("/tmp");
+    for base in [&temporary, &fallback] {
+        if holds_socket(base, name) {
+            return Ok(base.clone());
+        }
+    }
+    Err(Error::Backend {
+        sandbox: super::NAME.to_owned(),
+        operation: "open a port forward",
+        message: format!(
+            "no directory can hold the forward's socket: {} is too long or contains a character ssh -L reads as a delimiter",
+            temporary.display()
+        ),
+    })
+}
+
+/// Whether a socket at `base/name/SOCKET_NAME` fits the platform's socket path
+/// limit and avoids the characters OpenSSH's `-L` parser treats specially.
+#[cfg(unix)]
+fn holds_socket(base: &Path, name: &str) -> bool {
+    let Some(base) = base.to_str() else {
+        return false;
+    };
+    base.len() + name.len() + SOCKET_NAME.len() + 2 <= MAX_SOCKET_PATH
+        && !base.contains([':', '%', '\\'])
 }
 
 #[cfg(unix)]
