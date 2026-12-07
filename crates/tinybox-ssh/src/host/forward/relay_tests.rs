@@ -3,8 +3,10 @@
 //! A socket in a temporary directory stands in for the tunnel, and `cat` for
 //! the per-connection `ssh`.
 
+use std::time::Duration;
+
 use tempfile::TempDir;
-use tinybox_core::{Error, Result};
+use tinybox_core::{Error, ForwardGuard as _, Result};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpStream, UnixListener};
 
@@ -71,6 +73,40 @@ async fn a_stdio_carrier_that_cannot_start_closes_the_connection() -> Result<()>
     let read = stream.read_to_end(&mut rest).await;
 
     assert_eq!(read.ok(), Some(0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn closing_ends_open_connections_and_frees_the_port() -> Result<()> {
+    let mut relay = Relay::bind(Carrier::Stdio(vec!["cat".to_owned()])).await?;
+    let local = relay.local_addr();
+    let mut stream = TcpStream::connect(local)
+        .await
+        .map_err(|e| Error::io("connect", &e))?;
+    stream
+        .write_all(b"ping")
+        .await
+        .map_err(|e| Error::io("write", &e))?;
+    let mut reply = [0_u8; 4];
+    stream
+        .read_exact(&mut reply)
+        .await
+        .map_err(|e| Error::io("read", &e))?;
+
+    relay.close();
+
+    let mut rest = Vec::new();
+    let ended = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut rest)).await;
+    assert!(matches!(ended, Ok(Ok(0) | Err(_))), "{ended:?}");
+    let mut rebound = tokio::net::TcpListener::bind(local).await;
+    for _ in 0..20 {
+        if rebound.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        rebound = tokio::net::TcpListener::bind(local).await;
+    }
+    assert!(rebound.is_ok(), "{rebound:?}");
     Ok(())
 }
 
