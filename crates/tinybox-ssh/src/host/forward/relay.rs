@@ -67,6 +67,8 @@ impl Carrier {
 pub(super) fn stdio_command(target: &SshTarget, remote: SocketAddr) -> Vec<String> {
     let mut argv = vec!["ssh".to_owned()];
     argv.extend(target.connection_flags());
+    argv.push("-o".to_owned());
+    argv.push("ServerAliveInterval=15".to_owned());
     argv.push("-W".to_owned());
     argv.push(remote.to_string());
     argv.push(target.destination().to_owned());
@@ -126,6 +128,12 @@ impl ForwardGuard for Relay {
         if let Some(accepting) = self.accepting.take() {
             accepting.abort();
         }
+    }
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 

@@ -120,9 +120,32 @@ fn the_stdio_carrier_names_only_the_far_address() -> Result<()> {
     assert!(argv.contains(&"BatchMode=yes".to_owned()), "{argv:?}");
     assert!(argv.contains(&"2222".to_owned()), "{argv:?}");
     assert!(!argv.contains(&"-L".to_owned()), "{argv:?}");
+    assert!(
+        argv.contains(&"ServerAliveInterval=15".to_owned()),
+        "{argv:?}"
+    );
     assert_eq!(
         argv[argv.len() - 3..],
         ["-W", "10.0.0.5:7788", "builder@example.invalid"]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn dropping_a_relay_frees_the_port() -> Result<()> {
+    let relay = Relay::bind(Carrier::Stdio(vec!["cat".to_owned()])).await?;
+    let local = relay.local_addr();
+
+    drop(relay);
+
+    let mut rebound = tokio::net::TcpListener::bind(local).await;
+    for _ in 0..20 {
+        if rebound.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        rebound = tokio::net::TcpListener::bind(local).await;
+    }
+    assert!(rebound.is_ok(), "{rebound:?}");
     Ok(())
 }
