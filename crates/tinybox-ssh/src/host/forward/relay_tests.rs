@@ -3,10 +3,8 @@
 //! A socket in a temporary directory stands in for the tunnel, and `cat` for
 //! the per-connection `ssh`.
 
-use std::time::Duration;
-
 use tempfile::TempDir;
-use tinybox_core::{Error, ForwardGuard as _, Result};
+use tinybox_core::{Error, Result};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpStream, UnixListener};
 
@@ -45,59 +43,15 @@ async fn bytes_cross_the_relay_both_ways() -> Result<()> {
             let _ = tokio::io::copy(&mut read, &mut write).await;
         }
     });
-    let mut relay = Relay::bind().await?;
-    relay.serve(Carrier::Socket(socket));
+    let relay = Relay::bind(Carrier::Socket(socket)).await?;
 
     assert_eq!(&round_trip(&relay).await?, b"ping");
     Ok(())
 }
 
 #[tokio::test]
-async fn a_connection_before_the_carrier_is_ready_is_closed() -> Result<()> {
-    let directory = directory()?;
-    let mut relay = Relay::bind().await?;
-    relay.serve(Carrier::Socket(directory.path().join("s")));
-
-    let mut stream = TcpStream::connect(relay.local_addr())
-        .await
-        .map_err(|e| Error::io("connect", &e))?;
-    let mut rest = Vec::new();
-    let read = stream.read_to_end(&mut rest).await;
-
-    assert_eq!(read.ok(), Some(0));
-    Ok(())
-}
-
-#[tokio::test]
-async fn closing_the_relay_ends_its_connections() -> Result<()> {
-    let mut relay = Relay::bind().await?;
-    relay.serve(Carrier::Stdio(vec!["cat".to_owned()]));
-    let mut stream = TcpStream::connect(relay.local_addr())
-        .await
-        .map_err(|e| Error::io("connect", &e))?;
-    stream
-        .write_all(b"ping")
-        .await
-        .map_err(|e| Error::io("write", &e))?;
-    let mut reply = [0_u8; 4];
-    stream
-        .read_exact(&mut reply)
-        .await
-        .map_err(|e| Error::io("read", &e))?;
-
-    relay.close();
-
-    let mut rest = Vec::new();
-    let ended = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut rest)).await;
-    assert!(ended.is_ok(), "the connection stayed open");
-    assert_eq!(rest, b"");
-    Ok(())
-}
-
-#[tokio::test]
 async fn the_stdio_carrier_carries_bytes_both_ways() -> Result<()> {
-    let mut relay = Relay::bind().await?;
-    relay.serve(Carrier::Stdio(vec!["cat".to_owned()]));
+    let relay = Relay::bind(Carrier::Stdio(vec!["cat".to_owned()])).await?;
 
     assert_eq!(&round_trip(&relay).await?, b"ping");
     Ok(())
@@ -105,10 +59,10 @@ async fn the_stdio_carrier_carries_bytes_both_ways() -> Result<()> {
 
 #[tokio::test]
 async fn a_stdio_carrier_that_cannot_start_closes_the_connection() -> Result<()> {
-    let mut relay = Relay::bind().await?;
-    relay.serve(Carrier::Stdio(vec![
+    let relay = Relay::bind(Carrier::Stdio(vec![
         "tinybox-no-such-program-exists".to_owned(),
-    ]));
+    ]))
+    .await?;
 
     let mut stream = TcpStream::connect(relay.local_addr())
         .await

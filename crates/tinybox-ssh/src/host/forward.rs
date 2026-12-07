@@ -5,12 +5,9 @@
 //! way: it *is* the running process, and it has to outlive the call that
 //! created it.
 //!
-//! The local port is bound here, once, and held until the [`Forward`] is
-//! dropped. `ssh` can neither take over a bound listener nor report a port it
-//! chose itself, so it is given something else to bind: `ssh -N -L` listens on
-//! a socket in a private directory, and each connection accepted on the local
-//! port is relayed to that socket. Where there are no such sockets, each
-//! connection is carried by its own `ssh -W` instead.
+//! The local port is bound once and held until the [`Forward`] is dropped; `ssh
+//! -N -L` listens on a socket in a private directory and each connection
+//! accepted on the port is relayed to it.
 
 use std::net::SocketAddr;
 #[cfg(unix)]
@@ -52,15 +49,9 @@ const SOCKET_NAME: &str = "s";
 fn tunnel_command(target: &SshTarget, socket: &Path, remote: SocketAddr) -> Vec<String> {
     let mut argv = vec!["ssh".to_owned()];
     argv.extend(target.connection_flags());
-    // Do not run a remote command: this connection exists only to carry the
-    // forward, and a login shell on the far side would be one more thing to
-    // fail.
     argv.push("-N".to_owned());
-    // Fail loudly rather than sitting there connected with no forward, which
-    // would look identical to success until the first connection attempt.
     argv.push("-o".to_owned());
     argv.push("ExitOnForwardFailure=yes".to_owned());
-    // Notice a dead peer instead of holding a tunnel that stopped working.
     argv.push("-o".to_owned());
     argv.push("ServerAliveInterval=15".to_owned());
     argv.push("-L".to_owned());
@@ -188,23 +179,18 @@ impl ForwardGuard for SshTunnel {
 /// never appears within [`LISTEN_TIMEOUT`].
 #[cfg(unix)]
 pub(super) async fn open(target: &SshTarget, remote: SocketAddr) -> Result<Forward> {
-    let mut relay = Relay::bind().await?;
-    let local = relay.local_addr();
     let directory = SocketDirectory::create()?;
     let socket = directory.socket();
+    let relay = Relay::bind(Carrier::Socket(socket.clone())).await?;
+    let local = relay.local_addr();
 
     let mut tunnel = SshTunnel::spawn(&tunnel_command(target, &socket, remote))?;
     tunnel.directory = Some(directory);
+    tunnel.relay = Some(relay);
 
     match wait_until_listening(&mut tunnel, &socket, LISTEN_TIMEOUT).await {
-        Ok(()) => {
-            relay.serve(Carrier::Socket(socket));
-            tunnel.relay = Some(relay);
-            Ok(Forward::guarded(local, Box::new(tunnel)))
-        }
+        Ok(()) => Ok(Forward::guarded(local, Box::new(tunnel))),
         Err(error) => {
-            // Do not leave an `ssh` behind for a forward the caller will never
-            // be handed.
             tunnel.close();
             Err(error)
         }
@@ -222,9 +208,8 @@ pub(super) async fn open(target: &SshTarget, remote: SocketAddr) -> Result<Forwa
 /// Returns [`tinybox_core::Error::Io`] when a local port cannot be bound.
 #[cfg(not(unix))]
 pub(super) async fn open(target: &SshTarget, remote: SocketAddr) -> Result<Forward> {
-    let mut relay = Relay::bind().await?;
+    let relay = Relay::bind(Carrier::Stdio(relay::stdio_command(target, remote))).await?;
     let local = relay.local_addr();
-    relay.serve(Carrier::Stdio(relay::stdio_command(target, remote)));
     Ok(Forward::guarded(local, Box::new(relay)))
 }
 

@@ -77,41 +77,25 @@ pub(super) fn stdio_command(target: &SshTarget, remote: SocketAddr) -> Vec<Strin
 #[derive(Debug)]
 pub(super) struct Relay {
     local: SocketAddr,
-    listener: Option<TcpListener>,
     accepting: Option<JoinHandle<()>>,
 }
 
 impl Relay {
-    /// Bind a loopback port the operating system chooses.
+    /// Bind a loopback port the operating system chooses and start joining
+    /// accepted connections to `carrier`.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Io`] when no port can be bound.
-    pub(super) async fn bind() -> Result<Self> {
+    pub(super) async fn bind(carrier: Carrier) -> Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .await
             .map_err(|error| Error::io("bind a local port for a forward", &error))?;
         let local = listener
             .local_addr()
             .map_err(|error| Error::io("read a forward's local address", &error))?;
-        Ok(Self {
-            local,
-            listener: Some(listener),
-            accepting: None,
-        })
-    }
-
-    pub(super) const fn local_addr(&self) -> SocketAddr {
-        self.local
-    }
-
-    /// Start joining accepted connections to `carrier`.
-    pub(super) fn serve(&mut self, carrier: Carrier) {
-        let Some(listener) = self.listener.take() else {
-            return;
-        };
         let carrier = Arc::new(carrier);
-        self.accepting = Some(tokio::spawn(async move {
+        let accepting = tokio::spawn(async move {
             let mut connections = JoinSet::new();
             loop {
                 tokio::select! {
@@ -125,13 +109,20 @@ impl Relay {
                     Some(_) = connections.join_next() => {}
                 }
             }
-        }));
+        });
+        Ok(Self {
+            local,
+            accepting: Some(accepting),
+        })
+    }
+
+    pub(super) const fn local_addr(&self) -> SocketAddr {
+        self.local
     }
 }
 
 impl ForwardGuard for Relay {
     fn close(&mut self) {
-        self.listener = None;
         if let Some(accepting) = self.accepting.take() {
             accepting.abort();
         }

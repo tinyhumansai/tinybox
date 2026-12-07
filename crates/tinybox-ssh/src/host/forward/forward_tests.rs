@@ -18,7 +18,7 @@ use tinybox_core::{Capability, Error, ExecOutput, ExecRequest, ForwardGuard as _
 
 use super::super::{SshHost, SshTarget};
 use super::{
-    LISTEN_TIMEOUT, Relay, SocketDirectory, SshTunnel, exit_diagnostic, tunnel_command,
+    Carrier, LISTEN_TIMEOUT, Relay, SocketDirectory, SshTunnel, exit_diagnostic, tunnel_command,
     wait_until_listening,
 };
 
@@ -54,7 +54,7 @@ fn stand_in(argv: &[&str]) -> Result<SshTunnel> {
 
 #[tokio::test]
 async fn the_chosen_port_stays_bound_while_the_forward_is_open() -> Result<()> {
-    let relay = Relay::bind().await?;
+    let relay = Relay::bind(Carrier::Stdio(vec!["cat".to_owned()])).await?;
 
     let second = TcpListener::bind(relay.local_addr());
 
