@@ -17,9 +17,10 @@ tinybox-core.workspace = true
 async-trait.workspace = true
 # A port forward is a process that outlives the call creating it, so unlike
 # every other operation here it cannot be handed to the inner host. `net` and
-# `time` are what waiting for the tunnel's local listener needs without
-# blocking a runtime worker for the whole timeout.
-tokio = { workspace = true, features = ["net", "sync", "time"] }
+# `time` are what holding the local listener and waiting for the tunnel need
+# without blocking a runtime worker; `io-util` relays each connection and
+# `process` carries one over `ssh -W` where the tunnel has no socket to bind.
+tokio = { workspace = true, features = ["io-util", "net", "process", "sync", "time"] }
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
