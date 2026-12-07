@@ -46,12 +46,20 @@ pub(super) fn check(request: &ExecRequest) -> Result<()> {
 
 /// The remote command for `request`, with the environment reader in front of
 /// it when the request has an environment. No environment value appears in it.
+/// The working directory is entered before the environment is applied, so a
+/// requested `CDPATH` cannot redirect it.
 pub(super) fn script(request: &ExecRequest) -> String {
-    let command = tinybox_core::shell::script(&request.argv, request.cwd.as_deref());
     if request.env.is_empty() {
-        return command;
+        return tinybox_core::shell::script(&request.argv, request.cwd.as_deref());
     }
-    format!("{SHELL} -c {}", quote(&format!("{RECEIVE}{command}")))
+    let change_directory = request.cwd.as_deref().map_or_else(String::new, |cwd| {
+        format!("cd {} || exit; ", quote(&cwd.display().to_string()))
+    });
+    let command = tinybox_core::shell::command_line(&request.argv);
+    format!(
+        "{SHELL} -c {}",
+        quote(&format!("{change_directory}{RECEIVE}{command}"))
+    )
 }
 
 /// The standard input for `request`: its environment block, then its payload.

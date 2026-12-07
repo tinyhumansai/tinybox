@@ -28,7 +28,10 @@ fn no_value_is_written_into_the_command() {
     let command = script(&request);
 
     assert!(command.starts_with("/bin/sh -c '"), "{command:?}");
-    assert!(command.contains("cd '\\''/srv/work'\\'' &&"), "{command:?}");
+    assert!(
+        command.contains("cd '\\''/srv/work'\\'' || exit;"),
+        "{command:?}"
+    );
     assert!(command.ends_with("'\\''server'\\'''"), "{command:?}");
     assert!(!command.contains("opaque-bearer"), "{command:?}");
     assert!(!command.contains("7788"), "{command:?}");
@@ -139,4 +142,34 @@ fn names_the_reader_once_used_keep_their_requested_values() {
     };
 
     assert_eq!(output, "keep|X|a\nb|");
+}
+
+#[test]
+fn a_requested_cdpath_does_not_redirect_the_working_directory() {
+    let scratch = std::env::temp_dir().join(format!("tinybox-cdpath-{}", std::process::id()));
+    let elsewhere = scratch.join("elsewhere");
+    let _ = std::fs::create_dir_all(elsewhere.join("work"));
+    let _ = std::fs::create_dir_all(scratch.join("base/work"));
+    let request = ExecRequest::new(["pwd"])
+        .with_cwd("work")
+        .with_env("CDPATH", elsewhere.display().to_string());
+    let command = script(&request);
+
+    let output = Command::new("/bin/sh")
+        .args(["-c", &command])
+        .current_dir(scratch.join("base"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .ok()
+        .and_then(|mut child| {
+            child.stdin.take()?.write_all(&stdin(&request)?).ok()?;
+            child.wait_with_output().ok()
+        });
+    let _ = std::fs::remove_dir_all(&scratch);
+
+    if let Some(output) = output {
+        let printed = String::from_utf8_lossy(&output.stdout);
+        assert!(printed.trim_end().ends_with("base/work"), "{printed:?}");
+    }
 }
