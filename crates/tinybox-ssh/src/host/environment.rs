@@ -28,20 +28,54 @@ const RECEIVE: &str = "tinybox_apply() { eval \"$1\"; }; \
      while [ $# -gt 0 ]; do tinybox_apply \"$2\" \"$1\" || exit 125; shift 2; done; \
      unset -f tinybox_apply; ";
 
+/// Variables Bash assigns specially: read-only, or evaluating their value as
+/// arithmetic, which would run a command substitution inside it.
+const SHELL_MANAGED: &[&str] = &[
+    "UID",
+    "EUID",
+    "PPID",
+    "GROUPS",
+    "SHELLOPTS",
+    "BASHOPTS",
+    "RANDOM",
+    "SRANDOM",
+    "SECONDS",
+    "LINENO",
+    "HISTCMD",
+    "OPTIND",
+    "FUNCNAME",
+    "BASHPID",
+    "EPOCHSECONDS",
+    "EPOCHREALTIME",
+];
+
 /// Refuse an environment the far shell could not export.
 ///
 /// # Errors
 ///
 /// Returns [`Error::InvalidIdentifier`] when a variable's name is not a shell
-/// name.
+/// name, or is one the far shell manages itself.
 pub(super) fn check(request: &ExecRequest) -> Result<()> {
-    if let Some(key) = request.env.keys().find(|key| !is_shell_name(key)) {
-        return Err(Error::InvalidIdentifier {
-            kind: "environment variable name",
-            value: key.clone(),
-        });
+    for key in request.env.keys() {
+        if !is_shell_name(key) {
+            return Err(Error::InvalidIdentifier {
+                kind: "environment variable name",
+                value: key.clone(),
+            });
+        }
+        if is_shell_managed(key) {
+            return Err(Error::InvalidIdentifier {
+                kind: "environment variable name managed by the far shell",
+                value: key.clone(),
+            });
+        }
     }
     Ok(())
+}
+
+/// Whether `key` is a variable the far shell assigns itself.
+fn is_shell_managed(key: &str) -> bool {
+    SHELL_MANAGED.contains(&key) || (key.starts_with("BASH_") && key != "BASH_ENV")
 }
 
 /// The remote command for `request`, with the environment reader in front of

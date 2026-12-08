@@ -81,6 +81,38 @@ fn a_name_the_far_shell_could_not_export_is_refused() {
     }
 }
 
+#[test]
+fn a_name_the_far_shell_manages_itself_is_refused() {
+    for managed in [
+        "UID",
+        "EUID",
+        "PPID",
+        "RANDOM",
+        "SECONDS",
+        "LINENO",
+        "OPTIND",
+        "SHELLOPTS",
+        "BASH_COMPAT",
+        "BASH_XTRACEFD",
+    ] {
+        assert_eq!(
+            check(&ExecRequest::new(["server"]).with_env(managed, "a[$(touch /tmp/marker)]")).err(),
+            Some(Error::InvalidIdentifier {
+                kind: "environment variable name managed by the far shell",
+                value: managed.to_owned(),
+            }),
+            "{managed:?}"
+        );
+    }
+    for fine in ["BASH_ENV", "BASHFUL", "PATH", "HOME", "IFS", "CDPATH"] {
+        assert_eq!(
+            check(&ExecRequest::new(["server"]).with_env(fine, "value")),
+            Ok(()),
+            "{fine:?}"
+        );
+    }
+}
+
 /// Run `request` as the far side would; `None` where no shell exists.
 fn run(request: &ExecRequest) -> Option<String> {
     let mut child = Command::new("/bin/sh")
@@ -145,6 +177,23 @@ fn names_the_reader_once_used_keep_their_requested_values() {
 }
 
 #[test]
+fn a_multiline_value_is_unchanged_by_a_variable_named_like_the_reader_s_newline() {
+    let request = ExecRequest::new([
+        "sh",
+        "-c",
+        "printf '%s|%s|' \"$tinybox_nl\" \"$zz_multiline\"",
+    ])
+    .with_env("tinybox_nl", "X")
+    .with_env("zz_multiline", "a\nb");
+
+    let Some(output) = run(&request) else {
+        return; // No shell on this host.
+    };
+
+    assert_eq!(output, "X|a\nb|");
+}
+
+#[test]
 fn a_requested_cdpath_does_not_redirect_the_working_directory() {
     let scratch = std::env::temp_dir().join(format!("tinybox-cdpath-{}", std::process::id()));
     let elsewhere = scratch.join("elsewhere");
@@ -166,10 +215,16 @@ fn a_requested_cdpath_does_not_redirect_the_working_directory() {
             child.stdin.take()?.write_all(&stdin(&request)?).ok()?;
             child.wait_with_output().ok()
         });
+    let expected = scratch.join("base/work").canonicalize().ok();
+    let printed = output.as_ref().map(|out| {
+        let text = String::from_utf8_lossy(&out.stdout).trim_end().to_owned();
+        let resolved = std::path::Path::new(&text).canonicalize().ok();
+        (out.status.success(), text, resolved)
+    });
     let _ = std::fs::remove_dir_all(&scratch);
 
-    if let Some(output) = output {
-        let printed = String::from_utf8_lossy(&output.stdout);
-        assert!(printed.trim_end().ends_with("base/work"), "{printed:?}");
+    if let (Some((succeeded, text, resolved)), Some(expected)) = (printed, expected) {
+        assert!(succeeded, "{text:?}");
+        assert_eq!(resolved, Some(expected), "{text:?}");
     }
 }
