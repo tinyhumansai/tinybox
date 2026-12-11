@@ -197,9 +197,12 @@ fn a_multiline_value_is_unchanged_by_a_variable_named_like_the_reader_s_newline(
 fn a_requested_cdpath_does_not_redirect_the_working_directory() {
     let scratch = std::env::temp_dir().join(format!("tinybox-cdpath-{}", std::process::id()));
     let elsewhere = scratch.join("elsewhere");
-    let _ = std::fs::create_dir_all(elsewhere.join("work"));
-    let _ = std::fs::create_dir_all(scratch.join("base/work"));
-    let request = ExecRequest::new(["pwd"])
+    for side in ["base", "elsewhere"] {
+        let work = scratch.join(side).join("work");
+        let _ = std::fs::create_dir_all(&work);
+        let _ = std::fs::write(work.join("where"), side);
+    }
+    let request = ExecRequest::new(["cat", "where"])
         .with_cwd("work")
         .with_env("CDPATH", elsewhere.display().to_string());
     let command = script(&request);
@@ -215,16 +218,10 @@ fn a_requested_cdpath_does_not_redirect_the_working_directory() {
             child.stdin.take()?.write_all(&stdin(&request)?).ok()?;
             child.wait_with_output().ok()
         });
-    let expected = scratch.join("base/work").canonicalize().ok();
-    let printed = output.as_ref().map(|out| {
-        let text = String::from_utf8_lossy(&out.stdout).trim_end().to_owned();
-        let resolved = std::path::Path::new(&text).canonicalize().ok();
-        (out.status.success(), text, resolved)
-    });
     let _ = std::fs::remove_dir_all(&scratch);
 
-    if let (Some((succeeded, text, resolved)), Some(expected)) = (printed, expected) {
-        assert!(succeeded, "{text:?}");
-        assert_eq!(resolved, Some(expected), "{text:?}");
-    }
+    let Some(output) = output else {
+        return; // No shell on this host.
+    };
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "base");
 }
