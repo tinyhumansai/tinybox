@@ -127,7 +127,7 @@ fn holds_socket(base: &Path, name: &str) -> bool {
         return false;
     };
     base.len() + name.len() + SOCKET_NAME.len() + 2 <= MAX_SOCKET_PATH
-        && !base.contains([':', '%', '\\'])
+        && !base.contains([':', '%', '$', '\\'])
 }
 
 #[cfg(unix)]

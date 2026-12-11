@@ -299,6 +299,7 @@ fn a_socket_base_that_ssh_could_not_bind_is_refused() {
     assert!(holds_socket(Path::new("/var/folders/ab/cdef/T"), &name));
     assert!(!holds_socket(Path::new("/tmp/a:b"), &name));
     assert!(!holds_socket(Path::new("/tmp/50%d"), &name));
+    assert!(!holds_socket(Path::new("/tmp/${HOME}"), &name));
     assert!(!holds_socket(
         Path::new(&format!("/tmp/{}", "d".repeat(80))),
         &name
