@@ -65,32 +65,16 @@ where
         .join(" ")
 }
 
-/// Build a full command, including working directory and environment.
+/// Build a full command, including its working directory.
 ///
-/// A shell does not inherit the caller's working directory or environment
-/// across any of the transports tinybox uses, so both are applied by the shell
-/// that runs the command. `cd` runs first and is chained with `&&`, so a
-/// missing directory fails the command rather than silently running it
-/// somewhere else — which for a build command would be worse than an error.
-///
-/// `env` is used rather than `KEY=value command` prefixes because it applies
-/// cleanly whatever the command is, including a shell builtin.
+/// `cd` runs first and is chained with `&&`, so a missing directory fails the
+/// command rather than silently running it somewhere else.
 #[must_use]
-pub fn script(
-    argv: &[String],
-    cwd: Option<&std::path::Path>,
-    env: &std::collections::BTreeMap<String, String>,
-) -> String {
+pub fn script(argv: &[String], cwd: Option<&std::path::Path>) -> String {
     let mut parts = Vec::new();
 
     if let Some(cwd) = cwd {
         parts.push(format!("cd {} &&", quote(&cwd.display().to_string())));
-    }
-    if !env.is_empty() {
-        parts.push("env".to_owned());
-        for (key, value) in env {
-            parts.push(quote(&format!("{key}={value}")));
-        }
     }
     parts.push(command_line(argv));
     parts.join(" ")

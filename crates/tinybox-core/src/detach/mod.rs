@@ -105,13 +105,14 @@ pub fn start(process: &ProcessId, request: &ExecRequest) -> Result<ExecRequest> 
         });
     }
 
-    let inner = shell::script(&request.argv, request.cwd.as_deref(), &request.env);
+    let inner = shell::script(&request.argv, request.cwd.as_deref());
     let pid_file = shell::quote(&pid_file(process));
     // `$!` is the pid of the most recent background command, so it is captured
     // before anything else can overwrite it.
     let line = format!("{{ {inner} ; }} </dev/null >/dev/null 2>&1 & echo $! > {pid_file}");
 
     let mut started = ExecRequest::new([SHELL, "-c", &line]);
+    started.env.clone_from(&request.env);
     // stdin belongs to the backgrounded command, which is already given
     // /dev/null above; passing the caller's payload here would feed the
     // wrapper instead.

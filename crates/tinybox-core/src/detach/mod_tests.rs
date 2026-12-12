@@ -91,7 +91,13 @@ fn the_working_directory_and_environment_reach_the_backgrounded_command() -> Res
     let started = start(&process()?, &request)?;
 
     assert!(started.argv[2].contains("cd '/srv/work' &&"));
-    assert!(started.argv[2].contains("env 'PORT=7788'"));
+    assert_eq!(started.env, request.env);
+    assert!(
+        started
+            .argv
+            .iter()
+            .all(|argument| !argument.contains("7788"))
+    );
     Ok(())
 }
 
