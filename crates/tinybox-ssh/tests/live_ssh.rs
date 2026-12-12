@@ -435,3 +435,29 @@ async fn live_a_rejected_key_fails_without_prompting() -> Result<()> {
     assert!(!output.succeeded());
     Ok(())
 }
+
+#[tokio::test]
+async fn live_a_forward_reaches_a_port_on_the_far_machine() -> Result<()> {
+    use tokio::io::AsyncReadExt as _;
+
+    if !enabled() {
+        return Ok(());
+    }
+    let remote = server().await?.host()?;
+
+    // The far machine's own sshd is the one port known to be listening there.
+    let forward = remote.forward(([127, 0, 0, 1], 22).into()).await?;
+    let mut stream = tokio::net::TcpStream::connect(forward.local_addr())
+        .await
+        .map_err(|error| Error::io("connect to the forward", &error))?;
+    let mut banner = [0_u8; 4];
+    stream
+        .read_exact(&mut banner)
+        .await
+        .map_err(|error| Error::io("read through the forward", &error))?;
+    assert_eq!(&banner, b"SSH-");
+
+    drop(stream);
+    drop(forward);
+    Ok(())
+}

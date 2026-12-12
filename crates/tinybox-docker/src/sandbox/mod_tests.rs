@@ -2403,10 +2403,7 @@ async fn a_detached_process_is_started_through_docker_exec() -> Result<()> {
 }
 
 #[tokio::test]
-async fn the_detach_wrapper_carries_cwd_and_env_rather_than_docker_flags() -> Result<()> {
-    // Both would work, but only one of them survives the shell that has to
-    // background the command, so the wrapper owns them and `args::exec` sees a
-    // request with neither.
+async fn the_detach_wrapper_carries_cwd_and_the_docker_client_carries_env() -> Result<()> {
     let (sandbox, host, _store) = sandbox();
     let info = sandbox.create(&spec()?).await?;
     host.push_ok("running"); // inspect
@@ -2422,10 +2419,17 @@ async fn the_detach_wrapper_carries_cwd_and_env_rather_than_docker_flags() -> Re
 
     let argv = host.command(2).unwrap_or_default();
     assert!(!argv.contains(&"--workdir".to_owned()), "{argv:?}");
-    assert!(!argv.contains(&"--env".to_owned()), "{argv:?}");
     let line = argv.last().map(String::as_str).unwrap_or_default();
     assert!(line.contains("cd '/srv/work' &&"), "{line:?}");
-    assert!(line.contains("env 'PORT=7788'"), "{line:?}");
+    assert!(
+        argv.windows(2).any(|pair| pair == ["--env", "PORT"]),
+        "{argv:?}"
+    );
+    assert!(argv.iter().all(|part| !part.contains("7788")), "{argv:?}");
+    assert_eq!(
+        host.command_env(2).get("PORT").map(String::as_str),
+        Some("7788")
+    );
     Ok(())
 }
 

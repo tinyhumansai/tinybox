@@ -127,7 +127,7 @@ pub(super) fn request(
     let status_tmp_file = format!("{directory}/status.tmp");
     let wrapper_file = format!("{directory}/wrapper");
     let owner_file = format!("{directory}/owner");
-    let script = tinybox_core::shell::script(&request.argv, request.cwd.as_deref(), &request.env);
+    let script = super::environment::script(request);
     let child = format!(
         "dir={}; if ! printf '%s\\n' \"$$\" > {}; then exit 125; fi; \
          trap ':' TERM; ( trap - TERM; /bin/sh -c {} <&3 ) & command_pid=$!; \
@@ -182,7 +182,7 @@ pub(super) fn request(
         child = tinybox_core::shell::quote(&child),
     );
     let mut forwarded = ssh_request(target, &wrapper);
-    forwarded.stdin.clone_from(&request.stdin);
+    forwarded.stdin = super::environment::stdin(request);
     Ok(forwarded)
 }
 
