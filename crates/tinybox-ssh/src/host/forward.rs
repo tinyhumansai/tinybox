@@ -3,26 +3,46 @@
 //! Everything else in this crate builds a command line and hands it to an inner
 //! [`Host`](tinybox_core::Host) to run to completion. A tunnel cannot work that
 //! way: it *is* the running process, and it has to outlive the call that
-//! created it. So this module spawns `ssh -N -L` directly and hands the child
-//! to a [`Forward`] guard, which kills it on drop.
+//! created it.
+//!
+//! The local port is bound once and held until the [`Forward`] is dropped; `ssh
+//! -N -L` listens on a socket in a private directory and each connection
+//! accepted on the port is relayed to it.
 
-use std::net::{SocketAddr, TcpListener};
+use std::net::SocketAddr;
+#[cfg(unix)]
+use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::{Child, Command, Stdio};
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
-use tinybox_core::{Error, Forward, ForwardGuard, Result};
+#[cfg(unix)]
+use tinybox_core::{Error, ForwardGuard};
+use tinybox_core::{Forward, Result};
 
 use super::target::SshTarget;
 
-/// How long to wait for the tunnel's local listener to start accepting.
-///
-/// `ssh` binds the local side early — before authenticating, and before the far
-/// side has agreed to anything — so this waits on the listener appearing and
-/// nothing more. See [`open`] for what that does and does not prove.
+mod relay;
+
+use relay::{Carrier, Relay};
+
+/// How long to wait for the tunnel's socket to start accepting.
+#[cfg(unix)]
 const LISTEN_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// How often to retry the local connect while waiting.
+/// How often to retry the connect while waiting.
+#[cfg(unix)]
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// The longest socket path accepted on every supported Unix, with room for the
+/// terminating byte (macOS allows 104 in all).
+#[cfg(unix)]
+const MAX_SOCKET_PATH: usize = 100;
+
+/// The name of the tunnel's socket inside its directory.
+#[cfg(unix)]
+const SOCKET_NAME: &str = "s";
 
 /// The `ssh` command that carries a forward and nothing else.
 ///
@@ -30,37 +50,105 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// `tinybox-docker`'s `args` module: which flags a backend chooses is the
 /// interesting part, and it should be assertable as a value rather than only
 /// observable by running the tool.
-fn tunnel_command(target: &SshTarget, local_port: u16, remote: SocketAddr) -> Vec<String> {
+#[cfg(unix)]
+fn tunnel_command(target: &SshTarget, socket: &Path, remote: SocketAddr) -> Vec<String> {
     let mut argv = vec!["ssh".to_owned()];
     argv.extend(target.connection_flags());
-    // Do not run a remote command: this connection exists only to carry the
-    // forward, and a login shell on the far side would be one more thing to
-    // fail.
     argv.push("-N".to_owned());
-    // Fail loudly rather than sitting there connected with no forward, which
-    // would look identical to success until the first connection attempt.
     argv.push("-o".to_owned());
     argv.push("ExitOnForwardFailure=yes".to_owned());
-    // Notice a dead peer instead of holding a tunnel that stopped working.
     argv.push("-o".to_owned());
     argv.push("ServerAliveInterval=15".to_owned());
     argv.push("-L".to_owned());
-    argv.push(format!(
-        "127.0.0.1:{local_port}:{}:{}",
-        remote.ip(),
-        remote.port()
-    ));
+    argv.push(format!("{}:{remote}", socket.display()));
     argv.push(target.destination().to_owned());
     argv
 }
 
-/// A child process holding a forward open, killed when the [`Forward`] that
+/// A directory only this user can enter, removed when dropped.
+#[cfg(unix)]
+#[derive(Debug)]
+struct SocketDirectory(PathBuf);
+
+#[cfg(unix)]
+impl SocketDirectory {
+    /// Create a new directory under the system's temporary one.
+    ///
+    /// The name is short because a socket path has a small fixed limit.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Io`] when the directory cannot be created, which
+    /// includes the path already existing.
+    fn create() -> Result<Self> {
+        use std::os::unix::fs::DirBuilderExt as _;
+
+        let name = format!("tbx-{}", uuid::Uuid::new_v4().simple());
+        let base = socket_base(&name)?;
+        let path = base.join(name);
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&path)
+            .map_err(|error| Error::io("create a directory for a forward's socket", &error))?;
+        Ok(Self(path))
+    }
+
+    fn socket(&self) -> PathBuf {
+        self.0.join(SOCKET_NAME)
+    }
+}
+
+/// The directory to create the socket directory in: the system's temporary
+/// one, or `/tmp` when that cannot hold a socket `ssh -L` can bind.
+#[cfg(unix)]
+fn socket_base(name: &str) -> Result<PathBuf> {
+    let temporary = std::env::temp_dir();
+    let fallback = PathBuf::from("/tmp");
+    for base in [&temporary, &fallback] {
+        if holds_socket(base, name) {
+            return Ok(base.clone());
+        }
+    }
+    Err(Error::Backend {
+        sandbox: super::NAME.to_owned(),
+        operation: "open a port forward",
+        message: format!(
+            "no directory can hold the forward's socket: {} is too long or contains a character ssh -L reads as a delimiter",
+            temporary.display()
+        ),
+    })
+}
+
+/// Whether a socket at `base/name/SOCKET_NAME` fits the platform's socket path
+/// limit and avoids the characters OpenSSH's `-L` parser treats specially.
+#[cfg(unix)]
+fn holds_socket(base: &Path, name: &str) -> bool {
+    let Some(base) = base.to_str() else {
+        return false;
+    };
+    base.len() + name.len() + SOCKET_NAME.len() + 2 <= MAX_SOCKET_PATH
+        && !base.contains([':', '%', '$', '\\'])
+}
+
+#[cfg(unix)]
+impl Drop for SocketDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A child process holding a forward open, with the local listener and the
+/// socket directory that belong to it. All three end when the [`Forward`] that
 /// owns it is dropped.
+#[cfg(unix)]
 #[derive(Debug)]
 struct SshTunnel {
     child: Child,
+    relay: Option<Relay>,
+    directory: Option<SocketDirectory>,
 }
 
+#[cfg(unix)]
 impl SshTunnel {
     /// Start `argv`, with every stream detached except the stderr a failure
     /// diagnostic is read from.
@@ -79,75 +167,92 @@ impl SshTunnel {
         let child = command
             .spawn()
             .map_err(|error| Error::io("spawn ssh for a port forward", &error))?;
-        Ok(Self { child })
+        Ok(Self {
+            child,
+            relay: None,
+            directory: None,
+        })
     }
 }
 
+#[cfg(unix)]
 impl ForwardGuard for SshTunnel {
     fn close(&mut self) {
+        if let Some(mut relay) = self.relay.take() {
+            relay.close();
+        }
         // Both results are deliberately ignored: a tunnel whose `ssh` already
         // exited is closed, which is the state this method exists to reach.
         // `wait` follows `kill` so the child is reaped rather than left a
         // zombie for the lifetime of the host process.
         let _ = self.child.kill();
         let _ = self.child.wait();
+        self.directory = None;
     }
-}
-
-/// Reserve a free port on the loopback interface.
-///
-/// Binding and immediately closing is the portable way to have the operating
-/// system choose; `ssh -L` cannot report back a port it chose itself, so the
-/// choice has to be made here. The gap between closing and `ssh` binding is a
-/// race in principle. In practice nothing else is handing out ephemeral ports
-/// in that window, and `ExitOnForwardFailure` turns a lost race into an
-/// immediate failure rather than a tunnel to nowhere.
-fn reserve_local_port() -> Result<u16> {
-    TcpListener::bind(("127.0.0.1", 0))
-        .and_then(|listener| listener.local_addr())
-        .map(|address| address.port())
-        .map_err(|error| Error::io("reserve a local port", &error))
 }
 
 /// Open a tunnel from a local loopback port to `remote` on `target`.
 ///
+/// The returned address is bound before `ssh` starts and stays bound until the
+/// [`Forward`] is dropped.
+///
 /// # What a successful return proves, and what it does not
 ///
-/// It proves a local listener exists. It does **not** prove the far side is
-/// reachable: `ssh` binds the local port before it authenticates, so a
-/// destination that will be refused can still produce a working listener for a
-/// moment, and a connection through it then fails. `ExitOnForwardFailure=yes`
-/// and the child-death check below narrow that window rather than closing it,
-/// because it cannot be closed from here — only the far side knows.
+/// It proves the tunnel's own socket is accepting. It does **not** prove the
+/// far port is reachable: only the far side knows, and a connection made while
+/// it is not is accepted and then closed.
 ///
 /// So a caller that needs a *working* endpoint must check the endpoint. That is
 /// not a shortcoming of this function: whatever is listening over there has its
 /// own readiness, later than the tunnel's, and only the caller knows how to ask
 /// about it.
 ///
+/// The forward runs on the async runtime that opened it, and stops carrying
+/// connections when that runtime does.
+///
 /// # Errors
 ///
-/// Returns [`Error::Io`] when a local port cannot be reserved or `ssh` cannot
-/// be started, and [`Error::Backend`] when `ssh` exits before the listener
-/// appears, or when it never appears within [`LISTEN_TIMEOUT`].
+/// Returns [`Error::Io`] when a local port cannot be bound, the socket
+/// directory cannot be created or `ssh` cannot be started, and
+/// [`Error::Backend`] when `ssh` exits before its socket appears, or when it
+/// never appears within [`LISTEN_TIMEOUT`].
+#[cfg(unix)]
 pub(super) async fn open(target: &SshTarget, remote: SocketAddr) -> Result<Forward> {
-    let local_port = reserve_local_port()?;
-    let local: SocketAddr = ([127, 0, 0, 1], local_port).into();
+    let directory = SocketDirectory::create()?;
+    let socket = directory.socket();
+    let relay = Relay::bind(Carrier::Socket(socket.clone())).await?;
+    let local = relay.local_addr();
 
-    let mut tunnel = SshTunnel::spawn(&tunnel_command(target, local_port, remote))?;
+    let mut tunnel = SshTunnel::spawn(&tunnel_command(target, &socket, remote))?;
+    tunnel.directory = Some(directory);
+    tunnel.relay = Some(relay);
 
-    match wait_until_listening(&mut tunnel, local, LISTEN_TIMEOUT).await {
+    match wait_until_listening(&mut tunnel, &socket, LISTEN_TIMEOUT).await {
         Ok(()) => Ok(Forward::guarded(local, Box::new(tunnel))),
         Err(error) => {
-            // Do not leave an `ssh` behind for a forward the caller will never
-            // be handed.
             tunnel.close();
             Err(error)
         }
     }
 }
 
-/// Wait until something accepts on `local`, or the tunnel dies, or `timeout`
+/// Open a forward from a local loopback port to `remote` on `target`.
+///
+/// The returned address is bound until the [`Forward`] is dropped. Each
+/// connection to it starts its own `ssh -W`, so a destination that cannot be
+/// reached shows up on first use rather than here.
+///
+/// # Errors
+///
+/// Returns [`tinybox_core::Error::Io`] when a local port cannot be bound.
+#[cfg(not(unix))]
+pub(super) async fn open(target: &SshTarget, remote: SocketAddr) -> Result<Forward> {
+    let relay = Relay::bind(Carrier::Stdio(relay::stdio_command(target, remote))).await?;
+    let local = relay.local_addr();
+    Ok(Forward::guarded(local, Box::new(relay)))
+}
+
+/// Wait until the tunnel accepts on `socket`, or the tunnel dies, or `timeout`
 /// runs out.
 ///
 /// The deadline is a parameter rather than a constant read here so the
@@ -157,14 +262,15 @@ pub(super) async fn open(target: &SshTarget, remote: SocketAddr) -> Result<Forwa
 /// Asynchronous throughout: `Host::forward` is called from a runtime worker,
 /// and a ten-second blocking poll there would stall every other task sharing
 /// that thread.
+#[cfg(unix)]
 async fn wait_until_listening(
     tunnel: &mut SshTunnel,
-    local: SocketAddr,
+    socket: &Path,
     timeout: Duration,
 ) -> Result<()> {
     let deadline = Instant::now() + timeout;
     loop {
-        if tokio::net::TcpStream::connect(local).await.is_ok() {
+        if tokio::net::UnixStream::connect(socket).await.is_ok() {
             return Ok(());
         }
         // An `ssh` that has already exited is never going to start listening,
@@ -181,7 +287,8 @@ async fn wait_until_listening(
                 sandbox: super::NAME.to_owned(),
                 operation: "open a port forward",
                 message: format!(
-                    "the forward did not start accepting on {local} within {}ms",
+                    "the forward did not start accepting on {} within {}ms",
+                    socket.display(),
                     timeout.as_millis()
                 ),
             });
@@ -194,6 +301,7 @@ async fn wait_until_listening(
 ///
 /// Falls back to a description rather than an empty string: an error with no
 /// message is the least useful thing this could report.
+#[cfg(unix)]
 fn exit_diagnostic(tunnel: &mut SshTunnel) -> String {
     use std::io::Read as _;
 
@@ -209,6 +317,6 @@ fn exit_diagnostic(tunnel: &mut SshTunnel) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "forward/forward_tests.rs"]
 mod test;
