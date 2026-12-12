@@ -5,7 +5,6 @@
 //! then confirms the same strings survive a real remote shell — this file pins
 //! the intent, that one pins the reality.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::{command_line, script};
@@ -104,7 +103,7 @@ fn a_quoted_argument_round_trips_through_a_real_shell() {
 fn a_bare_command_has_no_prefix() {
     let argv = vec!["ls".to_owned(), "-la".to_owned()];
 
-    assert_eq!(script(&argv, None, &BTreeMap::new()), "'ls' '-la'");
+    assert_eq!(script(&argv, None), "'ls' '-la'");
 }
 
 #[test]
@@ -114,7 +113,7 @@ fn a_working_directory_is_entered_first_and_chained_with_and() {
     // `&&` rather than `;` so a missing directory fails the command instead of
     // running it somewhere unexpected.
     assert_eq!(
-        script(&argv, Some(Path::new("/srv/work")), &BTreeMap::new()),
+        script(&argv, Some(Path::new("/srv/work"))),
         "cd '/srv/work' && 'ls'"
     );
 }
@@ -124,48 +123,11 @@ fn a_working_directory_with_a_space_or_quote_is_quoted() {
     let argv = vec!["pwd".to_owned()];
 
     assert_eq!(
-        script(&argv, Some(Path::new("/srv/my work")), &BTreeMap::new()),
+        script(&argv, Some(Path::new("/srv/my work"))),
         "cd '/srv/my work' && 'pwd'"
     );
     assert_eq!(
-        script(&argv, Some(Path::new("/srv/it's")), &BTreeMap::new()),
+        script(&argv, Some(Path::new("/srv/it's"))),
         r"cd '/srv/it'\''s' && 'pwd'"
-    );
-}
-
-#[test]
-fn environment_is_applied_with_env_and_fully_quoted() {
-    let argv = vec!["printenv".to_owned()];
-    let mut env = BTreeMap::new();
-    env.insert("SIMPLE".to_owned(), "value".to_owned());
-
-    assert_eq!(script(&argv, None, &env), "env 'SIMPLE=value' 'printenv'");
-}
-
-#[test]
-fn a_value_that_looks_like_a_command_stays_a_value() {
-    let argv = vec!["printenv".to_owned()];
-    let mut env = BTreeMap::new();
-    env.insert("EVIL".to_owned(), "; rm -rf /".to_owned());
-
-    // The whole `KEY=value` pair is one quoted word, so the semicolon is data.
-    assert_eq!(
-        script(&argv, None, &env),
-        "env 'EVIL=; rm -rf /' 'printenv'"
-    );
-}
-
-#[test]
-fn a_directory_and_an_environment_compose() {
-    let argv = vec!["make".to_owned()];
-    let mut env = BTreeMap::new();
-    env.insert("A".to_owned(), "1".to_owned());
-    env.insert("B".to_owned(), "2".to_owned());
-
-    // Ordered, because the environment is a BTreeMap: two requests differing
-    // only in insertion order produce the same command.
-    assert_eq!(
-        script(&argv, Some(Path::new("/w")), &env),
-        "cd '/w' && env 'A=1' 'B=2' 'make'"
     );
 }

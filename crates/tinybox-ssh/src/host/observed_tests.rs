@@ -233,11 +233,13 @@ async fn observed_ssh_preserves_binary_pipes_and_execution_inputs() -> Result<()
         .iter()
         .find(|request| request.stdin.is_some())
         .ok_or_else(|| fixture_error("find supervised SSH request"))?;
-    assert_eq!(launch.stdin.as_deref(), Some([0, 1, 255].as_slice()));
+    let mut sent = b"export 'TOKEN=opaque'\n\n".to_vec();
+    sent.extend([0, 1, 255]);
+    assert_eq!(launch.stdin.as_deref(), Some(sent.as_slice()));
     let script = last_arg(launch, "read supervised SSH script")?;
     assert!(script.contains("setsid"));
     assert!(script.contains("/workspace/build"));
-    assert!(script.contains("TOKEN=opaque"));
+    assert!(!script.contains("opaque"), "{script:?}");
     let cleanup = requests
         .iter()
         .find(|request| is_cleanup_request(request))

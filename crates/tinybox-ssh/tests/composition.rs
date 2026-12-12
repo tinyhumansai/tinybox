@@ -171,6 +171,34 @@ async fn an_argument_with_shell_metacharacters_reaches_the_container_intact() ->
 }
 
 #[tokio::test]
+async fn a_detached_process_in_a_remote_container_keeps_its_environment_off_every_command_line()
+-> Result<()> {
+    let (sandbox, local) = remote_docker()?;
+    let info = sandbox.create(&spec("docker")?).await?;
+    local.seen().clear();
+
+    sandbox
+        .spawn(
+            &info.id,
+            &ExecRequest::new(["server"]).with_env("TOKEN", "opaque-bearer"),
+        )
+        .await?;
+
+    let seen = local.seen().clone();
+    assert!(
+        seen.iter().flatten().any(|part| part.contains("TOKEN")),
+        "{seen:?}"
+    );
+    assert!(
+        seen.iter()
+            .flatten()
+            .all(|part| !part.contains("opaque-bearer")),
+        "{seen:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn destroying_a_remote_box_removes_the_remote_container() -> Result<()> {
     let (sandbox, local) = remote_docker()?;
     let info = sandbox.create(&spec("docker")?).await?;
